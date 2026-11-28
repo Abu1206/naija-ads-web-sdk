@@ -100,5 +100,12 @@ Semver. The SDK is coupled to the backend contract: a release notes the backend 
 
 Branches `feat/<issue>-<slug>`, Conventional Commits, small PRs (<400 lines) with test evidence, 1 approval, CI green, squash-merge. Contract changes need the backend PR linked in the description.
 
+### Staging and production workflow
+
+- The shared dashboard staging environment is `https://naija-ads-staging.vercel.app`, backed by the staging API `https://naija-ads-api-staging.fly.dev` and the separate `naija-ads-staging` D1 database. Use only staging app/placement identifiers and test mode for SDK integration work; never use production SDK credentials or production traffic for review.
+- There is no dedicated staging branch or automatic SDK publish pipeline in this repo. Develop on a short-lived feature branch from the agreed base, open a reviewed PR, and coordinate any wire-contract change with linked backend and frontend PRs. Keep changes backward-compatible until all affected repos are ready.
+- Developers manually exercise SDK behavior against the staging API with the web demo app and report reproduction steps, expected/actual behavior, and screenshots or logs with secrets removed. Do not add or use Playwright. Keep the SDK's Vitest, typecheck, and build checks.
+- Promote accepted changes through a reviewed PR to `main`. Release semver artifacts only after recording the backend version/commit they were checked against; coordinate the release order with backend and frontend owners. Production use must point to the production API and credentials only after approval.
+
 The package is Apache-2.0. Contributions are accepted under the same license; do not add code,
 fonts, images, or dependencies with incompatible terms.
