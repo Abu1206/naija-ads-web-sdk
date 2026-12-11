@@ -23,6 +23,8 @@ export interface ClientConfig {
   /** Send client_ts with events (diagnostic only, ADR 0010). Off by default so
    * a wrong device clock can never reject an event via clock_skew. */
   includeClientTime?: boolean;
+  /** Emit concise lifecycle logs to console.debug for local/staging debugging. Default false. */
+  debug?: boolean;
 }
 
 export type FetchFn = typeof fetch;
@@ -49,6 +51,7 @@ export class ApiClient {
   readonly appId: string;
   readonly mode: AdMode;
   readonly includeClientTime: boolean;
+  readonly debug: boolean;
   private readonly baseUrl: string;
   private readonly fetchFn: FetchFn;
   private readonly delay: DelayFn;
@@ -58,8 +61,18 @@ export class ApiClient {
     this.appId = config.appId;
     this.mode = config.mode;
     this.includeClientTime = config.includeClientTime === true;
+    this.debug = config.debug === true;
     this.fetchFn = fetchFn;
     this.delay = delay;
+  }
+
+  private log(message: string, details?: Record<string, unknown>): void {
+    if (!this.debug || typeof console === 'undefined' || typeof console.debug !== 'function') return;
+    if (details) {
+      console.debug(`[NaijaAds] ${message}`, details);
+    } else {
+      console.debug(`[NaijaAds] ${message}`);
+    }
   }
 
   /**
@@ -79,8 +92,16 @@ export class ApiClient {
         ...(input.deviceType !== undefined ? { device_type: input.deviceType } : {}),
       },
     };
+    this.log('requestAd', { placementId: input.placementId, adType: input.adType, mode: this.mode });
     const res = await this.postWithRetry('/v1/ads/request', body, 2, false);
-    return mapAdResponse((await this.parseBody(res)) as AdResponseWire);
+    const mapped = mapAdResponse((await this.parseBody(res)) as AdResponseWire);
+    this.log(mapped.fill ? 'fill' : 'no_fill', {
+      placementId: input.placementId,
+      adType: input.adType,
+      impressionId: mapped.impressionId,
+      reason: mapped.reason,
+    });
+    return mapped;
   }
 
   /**
@@ -89,8 +110,11 @@ export class ApiClient {
    * double-count (backend: "retry with the same event_id").
    */
   async sendEvent(event: EventWire): Promise<EventAck> {
+    this.log('sendEvent', { eventType: event.event_type, impressionId: event.impression_id });
     const res = await this.postWithRetry('/v1/ads/events', event, 3, true);
-    return mapEventAck((await this.parseBody(res)) as EventAckWire);
+    const ack = mapEventAck((await this.parseBody(res)) as EventAckWire);
+    this.log('eventAck', { eventType: event.event_type, accepted: ack.accepted, duplicate: ack.duplicate });
+    return ack;
   }
 
   private async postWithRetry(

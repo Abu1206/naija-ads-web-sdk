@@ -28,14 +28,18 @@ npm install naija-ads-web-sdk@^0.3.0
 ## Quickstart
 
 ```ts
-import { initialize } from 'naija-ads-web-sdk';
+import { initialize, isNaijaAdsError } from 'naija-ads-web-sdk';
 
 const ads = initialize({
   appId: 'YOUR_APP_ID',
-  baseUrl: 'https://api.naijaads.example',
+  // baseUrl is optional — defaults temporarily to https://naija-ads-api.fly.dev
+  // until the custom domain is live. Pass STAGING_BASE_URL for staging.
   mode: 'test', // safe default; live requires approved inventory
+  debug: false, // set true to log request/fill/event lifecycle to console.debug
 });
 ```
+
+Use `createAds(config)` instead of `initialize(config)` in React/SPA components when you need an isolated instance without tearing down the global singleton.
 
 ### Banner
 
@@ -45,13 +49,21 @@ const ads = initialize({
 ```
 
 ```ts
-const banner = await ads.loadBanner('PLACEMENT_ID', {
-  container: document.getElementById('footer-ad')!,
-  layout: 'anchored',
-  refreshIntervalMs: 60_000, // optional; visible time only, minimum 30s
-});
-banner.on('impression', () => console.log('attested'));
-banner.on('error', console.warn);
+try {
+  const banner = await ads.loadBanner('PLACEMENT_ID', {
+    container: document.getElementById('footer-ad')!,
+    layout: 'anchored',
+    refreshIntervalMs: 60_000, // optional; visible time only, minimum 30s
+  });
+  banner.on('impression', ({ impressionId }) => console.log('attested', impressionId));
+  banner.on('error', console.warn);
+} catch (err) {
+  if (isNaijaAdsError(err) && err.code === 'no_fill') {
+    // Normal when no campaign matches; keep the slot clean.
+  } else {
+    console.warn(err);
+  }
+}
 ```
 
 The server chooses the widest allowed logical size that fits current slot width/height. `ResizeObserver` re-requests after layout/orientation changes. Static 2x/3x assets are downscaled to logical CSS dimensions for sharp screens; GIF remains 1x.
