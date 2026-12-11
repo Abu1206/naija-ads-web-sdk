@@ -18,7 +18,28 @@ import { uuid } from './uuid';
 import { ViewabilityTracker } from './viewability';
 import type { ViewabilityObservation } from './viewability';
 
-export type AdEventHandler = (payload: unknown) => void;
+export interface ImpressionEvent {
+  impressionId: string;
+  replay?: boolean;
+}
+
+export interface ClickEvent {
+  url: string | null;
+  test: boolean;
+}
+
+export interface AdEventMap {
+  impression: ImpressionEvent;
+  click: ClickEvent;
+  error: unknown;
+  dismissed: unknown;
+  failed: unknown;
+  confirmed: unknown;
+  rejected: unknown;
+  [event: string]: unknown;
+}
+
+export type AdEventHandler<T = unknown> = (payload: T) => void;
 
 export class Emitter {
   private readonly handlers = new Map<string, Set<AdEventHandler>>();
@@ -98,8 +119,9 @@ export abstract class BaseAd {
     this.resetImpressionGate();
   }
 
-  on(event: string, handler: AdEventHandler): this {
-    this.events.on(event, handler);
+  on<K extends keyof AdEventMap>(event: K, handler: AdEventHandler<AdEventMap[K]>): this {
+    const fn = handler as AdEventHandler;
+    this.events.on(String(event), fn);
     // loadBanner/loadAudio may render before the caller receives the ad object.
     // Replay settled impression state so the documented post-load subscription
     // is reliable rather than timing-dependent.
@@ -107,7 +129,7 @@ export abstract class BaseAd {
       queueMicrotask(() => {
         if (this.destroyed) return;
         try {
-          handler({ impressionId: this.impressionId, replay: true });
+          fn({ impressionId: this.impressionId, replay: true });
         } catch {
           // Match Emitter: publisher callbacks never break SDK lifecycle.
         }
@@ -116,8 +138,19 @@ export abstract class BaseAd {
     return this;
   }
 
-  off(event: string, handler: AdEventHandler): this {
-    this.events.off(event, handler);
+  once<K extends keyof AdEventMap>(event: K, handler: AdEventHandler<AdEventMap[K]>): this {
+    let fired = false;
+    const wrapper: AdEventHandler<AdEventMap[K]> = (payload) => {
+      if (fired) return;
+      fired = true;
+      this.off(event, wrapper);
+      handler(payload);
+    };
+    return this.on(event, wrapper);
+  }
+
+  off<K extends keyof AdEventMap>(event: K, handler: AdEventHandler<AdEventMap[K]>): this {
+    this.events.off(String(event), handler as AdEventHandler);
     return this;
   }
 

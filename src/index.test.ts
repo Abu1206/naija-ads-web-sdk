@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getInitialized, initialize, NaijaAdsError } from './index';
+import { createAds, DEFAULT_BASE_URL, getInitialized, initialize, NaijaAdsError } from './index';
 import { resetSessionId } from './session';
 import { getRenderRootForTests, setGeometryChecksForTests, setPaintTimeoutForTests } from './render';
 
@@ -71,5 +71,55 @@ describe('initialize', () => {
     naijaAds.destroyAll();
     expect(container.querySelector('[data-naija-ads="banner"]')).toBeNull();
     await expect(ad.show(container)).rejects.toMatchObject({ code: 'destroyed' });
+  });
+
+  it('defaults baseUrl to DEFAULT_BASE_URL when omitted', async () => {
+    const fetchMock = stubTestFill();
+    const ads = initialize({ appId: 'app_1' });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    await ads.loadBanner('pl', { container, widthDp: 320 });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`${DEFAULT_BASE_URL}/v1/ads/request`);
+  });
+
+  it('createAds returns isolated instances without tearing down the global singleton', async () => {
+    stubTestFill();
+    const globalAds = initialize({ appId: 'app_1', baseUrl: 'http://api.test' });
+    const slot1 = document.createElement('div');
+    const slot2 = document.createElement('div');
+    document.body.append(slot1, slot2);
+    await globalAds.loadBanner('pl_1', { container: slot1, widthDp: 320 });
+
+    const localAds = createAds({ appId: 'app_2', baseUrl: 'http://api.test' });
+    await localAds.loadBanner('pl_2', { container: slot2, widthDp: 320 });
+
+    expect(slot1.querySelector('[data-naija-ads="banner"]')).not.toBeNull();
+    expect(slot2.querySelector('[data-naija-ads="banner"]')).not.toBeNull();
+    localAds.destroyAll();
+    expect(slot1.querySelector('[data-naija-ads="banner"]')).not.toBeNull();
+    expect(slot2.querySelector('[data-naija-ads="banner"]')).toBeNull();
+  });
+
+  it('debug logs lifecycle steps only when enabled and once() unsubscribes after first event', async () => {
+    stubTestFill();
+    const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const ads = createAds({ appId: 'app_1', baseUrl: 'http://api.test', debug: true });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ad = await ads.loadBanner('pl', { container, widthDp: 320 });
+
+    expect(debugSpy).toHaveBeenCalledWith('[NaijaAds] requestAd', expect.objectContaining({ placementId: 'pl' }));
+    expect(debugSpy).toHaveBeenCalledWith('[NaijaAds] fill', expect.objectContaining({ impressionId: 'imp_1' }));
+
+    const clickCalls: Array<{ url: string | null; test: boolean }> = [];
+    ad.once('click', (payload) => clickCalls.push(payload));
+    const host = container.querySelector<HTMLElement>('[data-naija-ads="banner"]')!;
+    const button = getRenderRootForTests(host)?.querySelector<HTMLButtonElement>('.naija-click');
+    button?.click();
+    button?.click();
+    expect(clickCalls).toHaveLength(1);
+    expect(clickCalls[0]).toEqual({ url: null, test: true });
+
+    debugSpy.mockRestore();
   });
 });

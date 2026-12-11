@@ -35,6 +35,7 @@ import { VERSION } from './version';
 export { VERSION };
 export { isNaijaAdsError, NaijaAdsError } from './errors';
 export type { ErrorCode } from './errors';
+export type { AdEventHandler, AdEventMap, ClickEvent, ImpressionEvent } from './base';
 export type {
   AdMode,
   AdResponse,
@@ -47,18 +48,25 @@ export type {
 } from './types';
 export type { BannerAd, BannerOptions } from './banner';
 export type { AudioAd, AudioOptions } from './audio';
-export type { InterstitialAd } from './interstitial';
+export type { InterstitialAd, InterstitialOutcome } from './interstitial';
 export type { RewardOutcome, RewardedAd, RewardedOptions } from './rewarded';
+
+/** Temporary production API host until a custom domain is attached. */
+export const DEFAULT_BASE_URL = 'https://naija-ads-api.fly.dev';
+/** Staging API host for integration testing against staging inventory. */
+export const STAGING_BASE_URL = 'https://naija-ads-api-staging.fly.dev';
 
 export interface NaijaAdsConfig {
   /** Public APP_ID from the dashboard. Never a secret. */
   appId: string;
-  /** Naija Ads API base URL, e.g. http://localhost:8080 (dev) or the production API host. */
-  baseUrl: string;
+  /** Naija Ads API base URL. Optional; defaults to DEFAULT_BASE_URL. */
+  baseUrl?: string;
   /** 'test' (default, safe) or 'live'. Live requires an approved app + developer (ADR 0004). */
   mode?: AdMode;
   /** Send client_ts with events (diagnostic only, ADR 0010). Default false. */
   includeClientTime?: boolean;
+  /** Log request/fill/event lifecycle to console.debug. Default false. */
+  debug?: boolean;
 }
 
 export interface NaijaAds {
@@ -73,29 +81,46 @@ export interface NaijaAds {
 
 let instance: Impl | null = null;
 
-/** Creates (or replaces) the SDK instance. `mode` defaults to 'test'. */
-export function initialize(config: NaijaAdsConfig): NaijaAds {
+function validateAndCreate(config: NaijaAdsConfig): Impl {
   if (typeof config?.appId !== 'string' || config.appId.length === 0 || config.appId.length > 128) {
     throw new NaijaAdsError(
       'invalid_config',
       'appId is required (max 128 characters). Copy the APP_ID from the Naija Ads dashboard.',
     );
   }
-  if (typeof config.baseUrl !== 'string' || !/^https?:\/\//i.test(config.baseUrl)) {
+  const baseUrl = config.baseUrl ?? DEFAULT_BASE_URL;
+  if (typeof baseUrl !== 'string' || !/^https?:\/\//i.test(baseUrl)) {
     throw new NaijaAdsError(
       'invalid_config',
-      'baseUrl must be an http(s) URL pointing at the Naija Ads API, e.g. http://localhost:8080.',
+      `baseUrl must be an http(s) URL pointing at the Naija Ads API (default: ${DEFAULT_BASE_URL}).`,
     );
   }
   const mode: AdMode = config.mode ?? 'test';
   if (mode !== 'test' && mode !== 'live') {
     throw new NaijaAdsError('invalid_config', 'mode must be "test" or "live".');
   }
-  instance?.destroyAll();
-  instance = new Impl(
-    new ApiClient({ appId: config.appId, baseUrl: config.baseUrl, mode, includeClientTime: config.includeClientTime }),
+  return new Impl(
+    new ApiClient({
+      appId: config.appId,
+      baseUrl,
+      mode,
+      includeClientTime: config.includeClientTime,
+      debug: config.debug,
+    }),
     getSessionId(),
   );
+}
+
+/** Creates an isolated SDK instance without affecting the global singleton. */
+export function createAds(config: NaijaAdsConfig): NaijaAds {
+  return validateAndCreate(config);
+}
+
+/** Creates (or replaces) the global SDK instance. `mode` defaults to 'test'. */
+export function initialize(config: NaijaAdsConfig): NaijaAds {
+  const next = validateAndCreate(config);
+  instance?.destroyAll();
+  instance = next;
   return instance;
 }
 
